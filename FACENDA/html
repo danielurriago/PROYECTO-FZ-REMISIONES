@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Remisiones - Bodega</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #eef2f6; margin: 0; padding: 0; }
+    header { background: #007bff; color: white; padding: 15px; text-align: center; font-size: 22px; font-weight: bold; box-shadow: 0 2px 5px rgba(0,0,0,0.2); }
+    main { display: grid; grid-template-columns: 1fr 2fr; gap: 20px; padding: 20px; max-width: 1200px; margin: auto; }
+
+    /* --- Formulario --- */
+    form { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 3px 8px rgba(0,0,0,0.15); display: flex; flex-direction: column; }
+    form h2 { color: #007bff; margin-bottom: 15px; }
+    label { margin-top: 10px; font-weight: 600; }
+    input, select { padding: 8px; margin-top: 5px; border-radius: 8px; border: 1px solid #ccc; width: 100%; }
+    .hint { font-size: 12px; color: #6c757d; margin-top: 4px; }
+
+    button { margin-top: 15px; padding: 10px; border: none; border-radius: 8px; cursor: pointer; font-size: 15px; }
+    .btn-add { background: #17a2b8; color: white; }
+    .btn-add:hover { background: #138496; }
+    .btn-save { background: #28a745; color: white; }
+    .btn-save:hover { background: #218838; }
+    .btn-del { background: #dc3545; color: white; padding: 6px 10px; border-radius: 6px; margin-top: 8px; }
+
+    .equipo-item { background: #f8f9fa; padding: 10px; margin-top: 10px; border-radius: 6px; border: 1px solid #ddd; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    /* --- Tabla Historial --- */
+    .tabla-container { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 3px 8px rgba(0,0,0,0.15); overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 12px; border-bottom: 1px solid #ddd; text-align: center; }
+    th { background: #007bff; color: white; text-transform: uppercase; }
+    tr:hover { background: #f1f5ff; }
+    .sub-table { width: 100%; border: 1px solid #ccc; margin-top: 5px; border-collapse: collapse; }
+    .sub-table th { background: #f8f9fa; color: #333; font-size: 13px; }
+    .sub-table td { font-size: 13px; border-top: 1px solid #eee; }
+
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>📋 Sistema de Remisiones - Bodega</header>
+
+  <main>
+    <!-- Formulario -->
+    <form id="formRemision">
+      <h2>➕ Nueva Remisión</h2>
+
+      <label for="tipo">Tipo de movimiento:</label>
+      <select id="tipo" required>
+        <option value="Entrada">Entrada</option>
+        <option value="Salida">Salida</option>
+      </select>
+
+      <!-- Fecha (editable) y Hora (automática) -->
+      <div class="row">
+        <div>
+          <label for="fechaMov">Fecha:</label>
+          <input type="date" id="fechaMov" required>
+        </div>
+        <div>
+          <label for="horaMov">Hora (automática):</label>
+          <input type="time" id="horaMov" required readonly>
+          <div class="hint">La hora se asigna sola y se ajusta al momento de guardar.</div>
+        </div>
+      </div>
+
+      <label for="responsableSelect">Responsable:</label>
+      <select id="responsableSelect" required></select>
+      <div id="responsableOtroWrap" style="display:none; margin-top:8px;">
+        <input type="text" id="responsableOtro" placeholder="Escribe el nombre del responsable" />
+        <label style="display:flex; align-items:center; gap:6px; margin-top:6px;">
+          <input type="checkbox" id="guardarResponsable" checked /> Guardar en la lista de frecuentes
+        </label>
+        <div class="hint">Seleccionaste "Otro". Escribe el nombre y, si quieres, márcalo para guardarlo como frecuente.</div>
+      </div>
+
+      <h3 style="margin-top:14px;">Equipos:</h3>
+      <div id="equiposContainer"></div>
+
+      <button type="button" class="btn-add" id="btnAgregarEquipo">➕ Agregar Equipo</button>
+      <button type="submit" class="btn-save">💾 Guardar Remisión</button>
+    </form>
+
+    <!-- Tabla Historial -->
+    <div class="tabla-container">
+      <h2>📑 Historial de Remisiones</h2>
+      <table id="tablaHistorial">
+        <thead>
+          <tr>
+            <th>N° Remisión</th>
+            <th>Fecha</th>
+            <th>Movimiento</th>
+            <th>Responsable</th>
+            <th>Equipos</th>
+            <th>Acciones</th> <!-- NUEVO -->
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    const form = document.getElementById('formRemision');
+    const tablaBody = document.querySelector('#tablaHistorial tbody');
+    const equiposContainer = document.getElementById('equiposContainer');
+
+    const btnAgregarEquipo = document.getElementById('btnAgregarEquipo');
+
+    // Claves de almacenamiento
+    const RESPONSABLES_KEY = 'responsables';
+    const REMISIONES_KEY   = 'remisiones';
+    const REMISION_SEQ_KEY = 'remisiones_seq'; // para consecutivo único
+
+    const defaultResponsables = ['Bodega', 'Sistemas', 'Mantenimiento', 'Compras'];
+    let responsables = JSON.parse(localStorage.getItem(RESPONSABLES_KEY)) || defaultResponsables;
+
+    // Cargar historial
+    let historial = JSON.parse(localStorage.getItem(REMISIONES_KEY)) || [];
+
+    const responsableSelect     = document.getElementById('responsableSelect');
+    const responsableOtroWrap   = document.getElementById('responsableOtroWrap');
+    const responsableOtroInput  = document.getElementById('responsableOtro');
+    const guardarResponsableChk = document.getElementById('guardarResponsable');
+
+    const fechaInput = document.getElementById('fechaMov');
+    const horaInput  = document.getElementById('horaMov');
+
+    const OPTION_OTRO = '__otro__';
+
+    // ====== Utilidades ======
+    const pad = (n) => String(n).padStart(2, '0');
+    const makeUID = () =>
+      (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : ('uid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+
+    // Asegurar que todas las remisiones tengan UID (para poder eliminarlas con precisión)
+    function ensureUids() {
+      let changed = false;
+      historial.forEach(r => {
+        if (!r.uid) { r.uid = makeUID(); changed = true; }
+      });
+      if (changed) localStorage.setItem(REMISIONES_KEY, JSON.stringify(historial));
+    }
+
+    // Consecutivo único y persistente
+    let nextId = parseInt(localStorage.getItem(REMISION_SEQ_KEY) || '0', 10);
+    if (!nextId) {
+      const maxExisting = historial.reduce((m, r) => Math.max(m, r.id || 0), 0);
+      nextId = maxExisting + 1;
+      localStorage.setItem(REMISION_SEQ_KEY, String(nextId));
+    }
+
+    function renderResponsableSelect(seleccion = '') {
+      responsables = Array.from(new Set(responsables));
+      localStorage.setItem(RESPONSABLES_KEY, JSON.stringify(responsables));
+
+      responsableSelect.innerHTML = '';
+      const ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = 'Seleccione responsable';
+      ph.disabled = true;
+      ph.selected = true;
+      responsableSelect.appendChild(ph);
+
+      responsables.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r;
+        opt.textContent = r;
+        if (seleccion && seleccion === r) opt.selected = true;
+        responsableSelect.appendChild(opt);
+      });
+
+      const optOtro = document.createElement('option');
+      optOtro.value = OPTION_OTRO;
+      optOtro.textContent = 'Otro…';
+      responsableSelect.appendChild(optOtro);
+    }
+
+    function toggleOtro() {
+      if (responsableSelect.value === OPTION_OTRO) {
+        responsableOtroWrap.style.display = 'block';
+        responsableOtroInput.focus();
+      } else {
+        responsableOtroWrap.style.display = 'none';
+        responsableOtroInput.value = '';
+        guardarResponsableChk.checked = true;
+      }
+    }
+    responsableSelect.addEventListener('change', toggleOtro);
+
+    function agregarEquipo() {
+      const div = document.createElement('div');
+      div.classList.add('equipo-item');
+      const id = 'eq_' + Math.random().toString(36).slice(2, 8);
+
+      div.innerHTML = `
+        <div class="row">
+          <div>
+            <label for="${id}_nombre">Nombre del equipo:</label>
+            <input type="text" id="${id}_nombre" class="equipo" placeholder="Ej: Computador" required>
+          </div>
+          <div>
+            <label for="${id}_placa">Placa:</label>
+            <input type="text" id="${id}_placa" class="placa" placeholder="Ej: ABC123" required>
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px; align-items:end;">
+          <div>
+            <label for="${id}_serial">Serial:</label>
+            <input type="text" id="${id}_serial" class="serial" placeholder="Ej: 987654321" required>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button type="button" class="btn-del" aria-label="Eliminar equipo">Eliminar</button>
+          </div>
+        </div>
+      `;
+
+      div.querySelector('.btn-del').addEventListener('click', () => {
+        equiposContainer.removeChild(div);
+      });
+
+      equiposContainer.appendChild(div);
+    }
+
+    function renderTabla() {
+      tablaBody.innerHTML = '';
+      historial.forEach(remision => {
+        let equiposHTML = `
+          <table class="sub-table">
+            <thead>
+              <tr>
+                <th>Equipo</th>
+                <th>Placa</th>
+                <th>Serial</th>
+              </tr>
+            </thead>
+            <tbody>
+        `;
+
+        (remision.equipos || []).forEach(eq => {
+          equiposHTML += `
+            <tr>
+              <td>${eq.nombre}</td>
+              <td>${eq.placa}</td>
+              <td>${eq.serial}</td>
+            </tr>
+          `;
+        });
+
+        equiposHTML += '</tbody></table>';
+
+        const fila = document.createElement('tr');
+        fila.innerHTML = `
+          <td>#${String(remision.id).padStart(3, '0')}</td>
+          <td>${remision.fecha}</td>
+          <td>${remision.tipo}</td>
+          <td>${remision.responsable}</td>
+          <td>${equiposHTML}</td>
+          <td>
+            <button type="button" class="btn-del" data-action="delete" data-uid="${remision.uid}">🗑️ Eliminar</button>
+          </td>
+        `;
+        tablaBody.appendChild(fila);
+      });
+    }
+
+    // ====== Hora automática visible ======
+    function setFechaHoraActual() {
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm   = pad(now.getMonth() + 1);
+      const dd   = pad(now.getDate());
+      const hh   = pad(now.getHours());
+      const mi   = pad(now.getMinutes());
+      fechaInput.value = `${yyyy}-${mm}-${dd}`;
+      horaInput.value  = `${hh}:${mi}`; // Solo informativa
+    }
+    function refrescarHoraCadaSegundo() {
+      const now = new Date();
+      horaInput.value = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    }
+
+    // ====== Eliminar remisión (delegación en el tbody) ======
+    tablaBody.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action="delete"]');
+      if (!btn) return;
+      const uid = btn.getAttribute('data-uid');
+      const idx = historial.findIndex(r => r.uid === uid);
+      if (idx === -1) return;
+
+      const numero = String(historial[idx].id).padStart(3, '0');
+      const ok = confirm(`¿Eliminar la remisión #${numero}? Esta acción no se puede deshacer.`);
+      if (!ok) return;
+
+      historial.splice(idx, 1);
+      localStorage.setItem(REMISIONES_KEY, JSON.stringify(historial));
+      renderTabla();
+    });
+
+    // ====== Inicialización ======
+    ensureUids();
+    renderResponsableSelect();
+    btnAgregarEquipo.addEventListener('click', agregarEquipo);
+    agregarEquipo();             // un bloque por defecto
+    setFechaHoraActual();
+    setInterval(refrescarHoraCadaSegundo, 1000);
+    renderTabla();
+
+    // ====== Guardar ======
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+
+      // Recolectar equipos
+      const equipos = [];
+      document.querySelectorAll('.equipo-item').forEach(div => {
+        const nombre = div.querySelector('.equipo').value.trim();
+        const placa  = div.querySelector('.placa').value.trim();
+        const serial = div.querySelector('.serial').value.trim();
+        if (nombre && placa && serial) equipos.push({ nombre, placa, serial });
+      });
+
+      if (equipos.length === 0) {
+        alert('Debes agregar al menos un equipo');
+        return;
+      }
+
+      // Validar fecha
+      const fechaStr = fechaInput.value; // yyyy-mm-dd
+      if (!fechaStr) {
+        alert('Selecciona la fecha del movimiento');
+        return;
+      }
+
+      // Resolver responsable
+      let responsableSeleccionado = responsableSelect.value;
+      if (!responsableSeleccionado) {
+        alert('Selecciona un responsable');
+        return;
+      }
+      if (responsableSeleccionado === OPTION_OTRO) {
+        const nombreNuevo = responsableOtroInput.value.trim();
+        if (!nombreNuevo) {
+          alert('Escribe el nombre del responsable');
+          return;
+        }
+        responsableSeleccionado = nombreNuevo;
+        if (guardarResponsableChk.checked) {
+          responsables.push(nombreNuevo);
+          localStorage.setItem(RESPONSABLES_KEY, JSON.stringify(responsables));
+          renderResponsableSelect(nombreNuevo);
+        }
+      }
+
+      // Tomar hora exacta del momento de guardar
+      const now = new Date();
+      const hh = pad(now.getHours());
+      const mi = pad(now.getMinutes());
+      const ss = pad(now.getSeconds());
+      const fechaHoraISO = `${fechaStr}T${hh}:${mi}:${ss}`;
+      const fechaLegible = new Date(fechaHoraISO).toLocaleString();
+
+      const nuevaRemision = {
+        uid: makeUID(),
+        id: nextId,                        // consecutivo único
+        fecha: fechaLegible,
+        tipo: document.getElementById('tipo').value,
+        responsable: responsableSeleccionado,
+        equipos
+      };
+      nextId += 1;
+      localStorage.setItem(REMISION_SEQ_KEY, String(nextId));
+
+      historial.push(nuevaRemision);
+      localStorage.setItem(REMISIONES_KEY, JSON.stringify(historial));
+      renderTabla();
+
+      // Reset controlado
+      form.reset();
+      renderResponsableSelect();
+      responsableOtroWrap.style.display = 'none';
+      equiposContainer.innerHTML = '';
+      agregarEquipo();
+      setFechaHoraActual();
+    });
+  </script>
+</body>
+</html>
+
+
